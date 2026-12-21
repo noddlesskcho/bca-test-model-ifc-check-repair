@@ -14,10 +14,18 @@ Use it in Chrome or Edge (other browsers get the results as a zip download).
 3. IFC4 check again. If any new error appears, the file is left unchanged.
 4. Untouched lines of the file stay byte-for-byte the same.
 
+## Safety
+- Each saved file is checked for its full size; a file that cannot be saved is removed (never left empty) and shown as "Not saved".
+- A file that stops the tool, or takes longer than 15 minutes, is marked "Not checked (tool stopped)"; the tool restarts and carries on with the rest.
+
 ## Output
 - `<Folder>_repaired` – complete set: repaired files end with `_repaired.ifc`, files with nothing to repair are copied unchanged. Existing folders are never overwritten.
 - `<Folder> - To fix manually.xlsx` – what must be fixed in the model and exported again.
 - `<Folder> - Repair log.xlsx` – what the tool changed in each file.
+- Both reports start with a line naming the tool version and run time; the table header is on row 3.
+
+## Changes
+- 0.3.1 – safe save (retry, size check, no empty files); recovery when a file stops the tool, with a 15-minute limit per file; "left unchanged" files counted under "Needs manual fix"; report tool line moved above the table.
 
 ## Files
 - `index.html` – the tool; `feasibility.html` – the earlier browser test page

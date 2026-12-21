@@ -187,8 +187,9 @@ footer p{margin:0 0 8px;max-width:100ch}
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
 <script>
-const APP_VERSION = '0.3.0-beta';
+const APP_VERSION = '0.3.1-beta';
 const WORKERS = 2;
+const FILE_TIMEOUT_MIN = 15; // a file that takes longer than this is stopped and marked 'Not checked'
 const $ = id => document.getElementById(id);
 const FSA = 'showDirectoryPicker' in window;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -209,7 +210,7 @@ const TILES = [
   ['fix', 'Repaired', 'repaired, nothing left to fix'],
   ['ok', 'No issues', 'passed, copied unchanged'],
   ['warn', 'Needs manual fix', 'listed in “To fix manually”'],
-  ['stop', 'Not checked', 'not IFC4 / could not open / left unchanged']
+  ['stop', 'Not checked', 'not IFC4 / could not open / tool stopped / not saved']
 ];
 function renderTiles(c) {
   $('tiles').innerHTML = TILES.map(([k, l, d]) => `<div class="tile t-${k}"><div class="th">${ICON[k]}<span>${l}</span></div><div class="tn">${c[k] || 0}</div><div class="td">${d}</div></div>`).join('');
@@ -324,21 +325,39 @@ async function freeName(dir, base, ext) {
   while (await exists(dir, n)) n = `${base} (${i++})${ext}`;
   return n;
 }
+// Save a file; try twice, check the saved size, and never leave a broken (empty or short) file behind.
 async function writeFile(dir, relPath, bytes) {
   const parts = relPath.split('/'); const fname = parts.pop();
   for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
-  const fh = await dir.getFileHandle(fname, { create: true });
-  const w = await fh.createWritable(); await w.write(bytes); await w.close();
+  const want = bytes.byteLength;
+  let last = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let w = null;
+    try {
+      const fh = await dir.getFileHandle(fname, { create: true });
+      w = await fh.createWritable(); await w.write(bytes); await w.close(); w = null;
+      const got = (await fh.getFile()).size;
+      if (got === want) return;
+      throw new Error(`the saved file has ${got} bytes instead of ${want}`);
+    } catch (e) {
+      last = e;
+      if (w) { try { await w.abort(); } catch (e2) {} }
+      try { await dir.removeEntry(fname); } catch (e2) {}
+      await new Promise(r => setTimeout(r, 400));
+    }
+  }
+  throw last;
 }
 const repairedName = rel => rel.replace(/\.ifc$/i, '') + '_repaired.ifc';
 
 /* reports */
 const RESULT_TEXT = {
   repaired: 'Repaired', no_repair_needed: 'No repair needed', rolled_back: 'Left unchanged (could not repair safely)',
-  not_ifc4: 'Not checked (not IFC4)', cannot_open: 'Not checked (could not open)', check_only: 'Checked only', error: 'Not checked (tool error)'
+  not_ifc4: 'Not checked (not IFC4)', cannot_open: 'Not checked (could not open)', check_only: 'Checked only', error: 'Not checked (tool error)',
+  stopped: 'Not checked (tool stopped)', save_failed: 'Not saved (could not write the file)'
 };
 function makeReports(results, stamp) {
-  const foot = [[], [`BCA Test Model IFC Check & Repair ${APP_VERSION} · run on ${stamp} · Provided by BCA for CORENET X test models`]];
+  const head = [[`BCA Test Model IFC Check & Repair ${APP_VERSION} · run on ${stamp} · Provided by BCA for CORENET X test models`], []];
   const fix = [['File name', 'Error', 'What to fix']];
   const log = [['File name', 'Result', 'IFC4 errors before', 'IFC4 errors after', 'Empty elements removed (B)', 'Space boundaries removed (C)', 'Type links fixed (D)', 'Unused shape data removed (A)', 'Repairs made', 'Note']];
   for (const r of results) {
@@ -351,9 +370,10 @@ function makeReports(results, stamp) {
   }
   if (fix.length === 1) fix.push(['', 'Nothing to fix manually.', '']);
   const book = (rows, widths, sheet) => {
-    const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(rows.concat(foot));
+    const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(head.concat(rows));
     ws['!cols'] = widths.map(w => ({ wch: w }));
-    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: widths.length - 1 } }) };
+    const h0 = head.length; // table header row (0-based)
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: h0, c: 0 }, e: { r: h0 + rows.length - 1, c: widths.length - 1 } }) };
     XLSX.utils.book_append_sheet(wb, ws, sheet);
     return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
   };
@@ -362,7 +382,8 @@ function makeReports(results, stamp) {
 // which tile a finished file counts under
 function kindOf(res) {
   const n = (res.manual || []).length;
-  if (['not_ifc4', 'cannot_open', 'rolled_back', 'error'].includes(res.status)) return 'stop';
+  if (['not_ifc4', 'cannot_open', 'error', 'stopped', 'save_failed'].includes(res.status)) return 'stop';
+  if (res.status === 'rolled_back') return 'warn';  // checked, but must be fixed in the model
   if (n) return 'warn';
   if (res.status === 'repaired') return 'fix';
   if (res.status === 'check_only') return (res.planned || []).length ? 'warn' : 'ok';
@@ -426,51 +447,83 @@ $('run').onclick = async () => {
     outs.set(g, { dirName, dir, results: [] });
   }
 
-  const ws = []; let failed = null;
-  await Promise.all([...Array(Math.min(WORKERS, total))].map(() => new Promise((ok, ko) => {
+  // background workers (each runs Python + IfcOpenShell)
+  const startWorker = () => new Promise((ok, ko) => {
     const w = new Worker('app/worker.js?v=' + APP_VERSION);
-    w.onmessage = ev => { if (ev.data.cmd === 'ready') { ws.push(w); ok(); } else if (ev.data.cmd === 'error') ko(new Error(ev.data.message)); };
-    w.onerror = e => ko(new Error(e.message || 'worker failed'));
+    w.onmessage = ev => { if (ev.data.cmd === 'ready') ok(w); else if (ev.data.cmd === 'error') { w.terminate(); ko(new Error(ev.data.message)); } };
+    w.onerror = e => { e.preventDefault(); w.terminate(); ko(new Error(e.message || 'worker failed')); };
     w.postMessage({ cmd: 'init' });
-  }))).catch(e => { failed = e; });
-  if (failed) { stats('Could not start: ' + failed.message); finish(true); return; }
+  });
+  const slots = []; let failed = null;
+  await Promise.all([...Array(Math.min(WORKERS, total))].map(() => startWorker().then(w => slots.push({ w }))))
+    .catch(e => { failed = e; });
+  if (!slots.length) { stats('Could not start: ' + (failed ? failed.message : 'no worker')); finish(true); return; }
   stats();
 
-  let next = 0;
-  const runOne = (w) => new Promise(async (resolve) => {
-    if (next >= total) return resolve();
-    const j = jobs[next++];
-    const shown = (j.g.root ? '' : j.g.name + ' / ') + j.f.rel;
-    nowSet.add(shown); drawNow();
-    let bytes;
-    try { bytes = await (await j.f.get()).arrayBuffer(); } catch (e) { bytes = null; }
-    const handle = async (res, out) => {
-      const o = outs.get(j.g); res.rel = j.f.rel; o.results.push(res);
-      try {
-        if (repair && bytes && res.status !== 'cannot_open') {
-          const name = out ? repairedName(j.f.rel) : j.f.rel;
-          const data = out || new Uint8Array(bytes);
-          if (FSA) await writeFile(o.dir, name, data); else zip.file(o.dirName + '/' + name, data);
-        }
-      } catch (e) { res.manual = (res.manual || []).concat([['', 'The result could not be saved: ' + e.message, 'Check the output folder and run again.']]); }
-      const k = kindOf(res);
-      counts.wait--; counts[k]++;
-      const p = per.get(j.g); p.done++; p[k]++;
-      nowSet.delete(shown); done++;
-      renderTiles(counts); drawPerf(); drawNow(); stats();
-      resolve(runOne(w));
-    };
-    if (!bytes) return handle({ status: 'cannot_open', manual: [['', 'This file could not be opened. It may be damaged or incomplete.', 'Export the model again, then run the tool again.']] }, null);
+  // save the result of one file, then update the counts
+  const handle = async (j, shown, bytes, res, out) => {
+    const o = outs.get(j.g); res.rel = j.f.rel; o.results.push(res);
+    try {
+      if (repair && bytes && res.status !== 'cannot_open') {
+        const name = out ? repairedName(j.f.rel) : j.f.rel;
+        const data = out || new Uint8Array(bytes);
+        if (FSA) await writeFile(o.dir, name, data); else zip.file(o.dirName + '/' + name, data);
+      }
+    } catch (e) {
+      res.status = 'save_failed';
+      res.manual = (res.manual || []).concat([['', 'The result could not be saved: ' + e.message, 'Check the output folder (free space, file open in another program), then run this file again.']]);
+    }
+    const k = kindOf(res);
+    counts.wait--; counts[k]++;
+    const p = per.get(j.g); p.done++; p[k]++;
+    nowSet.delete(shown); done++;
+    renderTiles(counts); drawPerf(); drawNow(); stats();
+  };
+
+  // check one file in a worker; resolves with {res, out} or {crash}
+  const checkOne = (w, j, bytes) => new Promise(resolve => {
+    let timer = null, settled = false;
+    const end = v => { if (settled) return; settled = true; clearTimeout(timer); w.onmessage = null; w.onerror = null; resolve(v); };
+    timer = setTimeout(() => end({ crash: `it took longer than ${FILE_TIMEOUT_MIN} minutes` }), FILE_TIMEOUT_MIN * 60000);
+    w.onerror = e => { e.preventDefault(); end({ crash: e.message || 'the background worker stopped' }); };
     w.onmessage = ev => {
       const m = ev.data;
-      if (m.cmd === 'done') handle(m.res, m.out ? new Uint8Array(m.out) : null);
-      else if (m.cmd === 'error') handle({ status: 'error', manual: [['', 'The tool could not check this file: ' + m.message, 'Please contact the BCA team.']] }, null);
+      if (m.cmd === 'done') end({ res: m.res, out: m.out ? new Uint8Array(m.out) : null });
+      else if (m.cmd === 'error') end({ res: { status: 'error', manual: [['', 'The tool could not check this file: ' + m.message, 'Please contact the BCA team.']] }, out: null });
     };
     const copy = bytes.slice(0);
     w.postMessage({ cmd: 'file', name: j.f.rel, repair, bytes: copy }, [copy]);
   });
-  await Promise.all(ws.map(w => runOne(w)));
-  ws.forEach(w => w.terminate());
+
+  let next = 0;
+  const slotLoop = async (slot) => {
+    while (next < total) {
+      const j = jobs[next++];
+      const shown = (j.g.root ? '' : j.g.name + ' / ') + j.f.rel;
+      nowSet.add(shown); drawNow();
+      let bytes;
+      try { bytes = await (await j.f.get()).arrayBuffer(); } catch (e) { bytes = null; }
+      if (!bytes) { await handle(j, shown, null, { status: 'cannot_open', manual: [['', 'This file could not be opened. It may be damaged or incomplete.', 'Export the model again, then run the tool again.']] }, null); continue; }
+      const r = await checkOne(slot.w, j, bytes);
+      if (r.crash) {
+        slot.w.terminate();
+        await handle(j, shown, bytes, { status: 'stopped', manual: [['', `The tool stopped while checking this file (${r.crash}). The file may be too large or too complex for the browser.`, 'Run this file again on its own. If it stops again, please contact the BCA team.']] }, null);
+        try { slot.w = await startWorker(); } catch (e) { slot.w = null; return; }
+        continue;
+      }
+      await handle(j, shown, bytes, r.res, r.out);
+    }
+  };
+  await Promise.all(slots.map(slotLoop));
+  slots.forEach(s => s.w && s.w.terminate());
+  // if every worker failed to restart, the files not reached are reported, never left out
+  while (next < total) {
+    const j = jobs[next++];
+    const shown = (j.g.root ? '' : j.g.name + ' / ') + j.f.rel;
+    let bytes = null;
+    try { bytes = await (await j.f.get()).arrayBuffer(); } catch (e) {}
+    await handle(j, shown, bytes, { status: 'stopped', manual: [['', 'Not checked: the tool stopped and could not restart.', 'Reload the page and run these files again.']] }, null);
+  }
 
   stats('Writing reports…');
   const lines = [];
