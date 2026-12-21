@@ -8,11 +8,11 @@ Per file:
   5. full IFC4 check again; roll back if any new error appears
   6. build report rows (to fix manually + repair log)
 """
-import re, os, json, time, tempfile, collections, uuid
+import re, os, json, time, tempfile, collections, uuid, copy, gc
 import ifcopenshell
 import ifcopenshell.validate as _validate
 
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.2.1"
 
 # ------------------------------------------------------------------ check
 
@@ -281,12 +281,20 @@ class Plan:
             self.log.append(("B", self.desc(e), detail))
         return len(hits)
 
-    def _all_parts(self, e):
+    def _all_parts(self, e, seen=None):
+        """All parts below e, through aggregation (IsDecomposedBy) and nesting (IsNestedBy).
+        Each element is visited once, so a loop of relationships cannot run forever."""
+        seen = set() if seen is None else seen
+        seen.add(e.id())
         out = []
-        for rel in getattr(e, "IsDecomposedBy", []) or []:
-            for p in rel.RelatedObjects:
-                out.append(p)
-                out.extend(self._all_parts(p))
+        for inv in ("IsDecomposedBy", "IsNestedBy"):
+            for rel in getattr(e, inv, []) or []:
+                for p in rel.RelatedObjects:
+                    if p.id() in seen:
+                        continue
+                    seen.add(p.id())
+                    out.append(p)
+                    out.extend(self._all_parts(p, seen))
         return out
 
     # ---- C: virtual space boundary with no element
@@ -366,6 +374,15 @@ class Plan:
                         n += 1
         return n
 
+    def snapshot(self):
+        return (set(self.delete), dict(self.retype), len(self.new_records), len(self.log),
+                self.next_id, copy.deepcopy(self._detach))
+
+    def restore(self, snap):
+        self.delete, self.retype, n_new, n_log, self.next_id, self._detach = snap
+        del self.new_records[n_new:]
+        del self.log[n_log:]
+
     def _add_record(self, body):
         nid = self.next_id
         self.next_id += 1
@@ -396,7 +413,8 @@ class Plan:
         new = list(args[:9])
         if copy:
             new[0] = b"'" + new_guid().encode() + b"'"
-            new[5] = b"$"   # property sets stay on the original type
+            # HasPropertySets (new[5]) is kept: IFC4 allows a property set to belong to more than
+            # one type, so the elements keep the type properties they had before.
         old_pdt = args[-1].strip() if len(args) > 9 else b"$"
         for a in attrs[9:]:
             ty = a.type_of_attribute()
@@ -616,6 +634,7 @@ def classify(errs, model, data):
         pid = int(m.group(1))
         pname = m.group(2).decode("utf-8", "replace")
         owners = []
+        psn = "no property set"
         try:
             p = model.by_id(pid)
             for ps in model.get_inverse(p):
@@ -678,14 +697,25 @@ def process(data: bytes, name: str, repair: bool = True, tmpdir: str = None):
 
     before, crash1 = full_check(data, tmpdir)
     res["before"] = len(before)
+    if crash1:
+        # the IFC4 check did not finish: never repair or call the file clean on a partial check
+        res["status"] = "check_incomplete"
+        res["after"] = None
+        res["crash"] = crash1
+        res["manual"] = [("", "The IFC4 check could not finish for this file, so it was not checked fully and not repaired.",
+                          "Please contact the BCA team with this file.")]
+        res["seconds"] = round(time.time() - t0, 2)
+        return res
     bad_ids = {e["id"] for e in before if e["id"] and any(h in e["msg"] for h in ("Expected ", "Index ", "enumeration literal", "Invalid attribute"))}
 
     plan = Plan(model, text)
     counts = {}
     for code, fn in (("B", plan.plan_B), ("C", plan.plan_C), ("D", lambda: plan.plan_D(before, bad_ids)), ("A", plan.plan_A)):
+        snap = plan.snapshot()
         try:
             counts[code] = fn()
         except Exception as ex:
+            plan.restore(snap)   # a step that fails leaves nothing behind
             counts[code] = 0
             plan.problems.append(("plan " + code, "", str(ex)[:200]))
     res["counts"] = counts
@@ -698,21 +728,24 @@ def process(data: bytes, name: str, repair: bool = True, tmpdir: str = None):
         try:
             new = plan.build()
             after, crash2 = full_check(new, tmpdir)
+            if crash2:
+                raise RuntimeError("the IFC4 check of the repaired file did not finish: " + crash2)
             new_sigs = {_sig(e) for e in after} - {_sig(e) for e in before}
             if new_sigs:
                 res["status"] = "rolled_back"
                 res["rollback_reason"] = [list(s) for s in list(new_sigs)[:5]]
             else:
-                res["status"] = "repaired"
-                res["output"] = new
-                final_errs = after
-                final_data = new
                 p2 = os.path.join(tmpdir, "new.ifc")
                 with open(p2, "wb") as fh:
                     fh.write(new)
-                final_model = ifcopenshell.open(p2)
+                new_model = ifcopenshell.open(p2)
+                # only now, with every step passed, is the repaired file accepted
+                res["status"] = "repaired"
+                res["output"] = new
+                final_errs, final_data, final_model = after, new, new_model
         except Exception as ex:
             res["status"] = "rolled_back"
+            res["output"] = None
             res["rollback_reason"] = [str(ex)[:200]]
     else:
         res["status"] = "no_repair_needed" if not changed else "check_only"
@@ -727,4 +760,6 @@ def process(data: bytes, name: str, repair: bool = True, tmpdir: str = None):
     res["manual"] = rows
     res["crash"] = crash1
     res["seconds"] = round(time.time() - t0, 2)
+    del model, final_model, text, plan
+    gc.collect()
     return res
