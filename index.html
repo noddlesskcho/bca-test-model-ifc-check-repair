@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Feasibility test – BCA Test Model IFC Check &amp; Repair</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;margin:24px;max-width:980px;color:#222;line-height:1.45}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:#666;margin:0 0 18px;font-size:13px}
+  .step{border:1px solid #ddd;border-radius:6px;padding:12px 14px;margin:10px 0}
+  .step h2{font-size:15px;margin:0 0 6px}
+  .note{color:#b00020;font-weight:bold}
+  button{padding:7px 14px;font-size:14px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  select,input{font-size:13px}
+  #log{background:#f6f6f6;border:1px solid #ddd;padding:10px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap;max-height:300px;overflow:auto}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
+  th,td{border:1px solid #ccc;padding:5px 7px;text-align:left;vertical-align:top}
+  th{background:#eef2f7}
+  .ok{color:#137333;font-weight:bold}.bad{color:#b00020;font-weight:bold}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid #9ab;border-top-color:#246;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:middle;margin-right:6px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<p style="background:#b00020;color:#fff;padding:6px 10px;border-radius:4px;font-weight:bold;margin:0 0 10px">For BCA work only – BETA (feasibility test)</p>
+<h1>Feasibility test – full IFC4 check in the browser</h1>
+<p class="sub">Test page only (not the tool). Everything runs in this browser tab. Your IFC files are read on your computer and are not uploaded.</p>
+<p class="note">Keep this page open and on screen until the test is finished.</p>
+
+<div class="step"><h2>Built in</h2><div>Python (Pyodide 0.29.5), ifcopenshell 0.8.5 and the supporting packages are loaded from this site. Nothing to download.</div></div>
+<div class="step">
+  <h2>Step 1 – Choose a few IFC files to test</h2>
+  <div>Pick 3–10 small IFC files. If you have them, include the two sample files I sent earlier:
+  <i>BC-E.3.3.EX1_rt_ns_owner_info - ORIGINAL.ifc</i> (expected 32 issues) and
+  <i>… - REPAIRED (space boundaries).ifc</i> (expected 24 issues).</div>
+  <p><input type="file" id="ifcs" accept=".ifc" multiple></p>
+</div>
+
+<div class="step">
+  <h2>Step 2 – Run the test</h2>
+  <button id="run">Run test</button> <span id="status"></span>
+  <table id="res" style="display:none"><thead><tr><th>File</th><th>Schema</th><th>Items</th><th>Open (s)</th><th>Full IFC4 check (s)</th><th>Issues found</th><th>Most common issues</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div class="step">
+  <h2>Step 3 – Send the result back</h2>
+  <button id="copy" disabled>Copy result</button> <span id="copied" style="color:#137333"></span>
+  <div style="font-size:12px;color:#666;margin-top:4px">Click, then paste the result into the chat.</div>
+</div>
+
+<h2 style="font-size:15px">Log</h2>
+<div id="log"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const logEl=$('log'); const result={browser:navigator.userAgent,started:new Date().toISOString(),steps:[],files:[]};
+function log(m){const t=new Date().toLocaleTimeString();logEl.textContent+=`[${t}] ${m}\n`;logEl.scrollTop=logEl.scrollHeight;}
+function setStatus(html){$('status').innerHTML=html;}
+function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('Could not load '+src));document.head.appendChild(s);});}
+
+$('run').addEventListener('click',async()=>{
+  const ifcs=[...$('ifcs').files];
+  if(!ifcs.length){alert('Step 1: please choose at least one IFC file.');return;}
+  $('run').disabled=true; document.title='(running) Feasibility test';
+  const T=()=>performance.now();
+  const WHL='ifcopenshell-0.8.5-cp313-cp313-pyodide_2025_0_wasm32.whl';
+  const base=new URL('./',location.href).href;
+  try{
+    result.wheel=WHL; result.pyodide='0.29.5 (self-hosted)'; result.page=location.href;
+    setStatus('<span class="spin"></span>Loading Python in the browser (first time can take a minute)…');
+    let t=T(); log('Loading Pyodide 0.29.5 from this site …');
+    await loadScript(base+'pyodide/pyodide.js');
+    const py=await loadPyodide({indexURL:base+'pyodide/'});
+    result.steps.push(['load_pyodide_s',((T()-t)/1000).toFixed(1)]); log('Pyodide loaded in '+((T()-t)/1000).toFixed(1)+' s. Python '+py.version);
+
+    setStatus('<span class="spin"></span>Installing ifcopenshell…'); t=T();
+    for(const w of ["iniconfig-2.3.1-py3-none-any.whl", "micropip-0.11.1-py3-none-any.whl", "packaging-26.2-py3-none-any.whl", "pluggy-1.7.0-py3-none-any.whl", "pygments-2.21.0-py3-none-any.whl", "pytest-9.2.0-py3-none-any.whl", "typing_extensions-4.16.0-py3-none-any.whl"]){
+      const r=await fetch(base+'wheels/'+w); if(!r.ok) throw new Error('Could not load '+w+' ('+r.status+')');
+      py.unpackArchive(await r.arrayBuffer(),'wheel');
+    }
+    const r=await fetch(base+'wheels/'+WHL); if(!r.ok) throw new Error('Could not load '+WHL+' ('+r.status+')');
+    py.FS.writeFile('/tmp/'+WHL,new Uint8Array(await r.arrayBuffer()));
+    log('Wheel downloaded in '+((T()-t)/1000).toFixed(1)+' s.');
+    await py.runPythonAsync(`
+import sys, types
+_sql=types.ModuleType('ifcopenshell.sql')
+class sqlite:
+    def __init__(self,*a,**k): raise RuntimeError('SQLite IFC files are not supported in this tool')
+class sqlite_entity: pass
+_sql.sqlite=sqlite; _sql.sqlite_entity=sqlite_entity
+sys.modules['ifcopenshell.sql']=_sql
+`);
+    await py.runPythonAsync("import micropip\nawait micropip.install('emfs:/tmp/"+WHL+"', deps=False)");
+    await py.runPythonAsync('import ifcopenshell, ifcopenshell.validate');
+    const iosv=py.runPython('ifcopenshell.version');
+    result.ifcopenshell=String(iosv); result.steps.push(['install_ifcopenshell_s',((T()-t)/1000).toFixed(1)]);
+    log('ifcopenshell '+iosv+' installed in '+((T()-t)/1000).toFixed(1)+' s.');
+
+    py.runPython(`
+import ifcopenshell, ifcopenshell.validate, time, json, collections
+def run_one(path):
+    out={}
+    t=time.time(); f=ifcopenshell.open(path); out['open_s']=round(time.time()-t,2)
+    out['schema']=f.schema; out['items']=len(list(f))
+    h=ifcopenshell.validate.json_logger(); t=time.time()
+    ifcopenshell.validate.validate(path, h, express_rules=True)
+    out['check_s']=round(time.time()-t,2); out['issues']=len(h.statements)
+    out['top']=collections.Counter(str(s.get('message')).split('\\n')[0][:90] for s in h.statements).most_common(5)
+    return json.dumps(out)
+`);
+    $('res').style.display='';
+    let i=0;
+    for(const f of ifcs){
+      i++; setStatus(`<span class="spin"></span>Checking ${i} of ${ifcs.length}: ${f.name}`); document.title=`(${i}/${ifcs.length}) Feasibility test`;
+      const tr=document.createElement('tr'); tr.innerHTML=`<td>${f.name}</td><td colspan="6"><span class="spin"></span>checking…</td>`; $('res').tBodies[0].appendChild(tr);
+      try{
+        py.FS.writeFile('/tmp/in.ifc',new Uint8Array(await f.arrayBuffer()));
+        const r=JSON.parse(py.globals.get('run_one')('/tmp/in.ifc'));
+        r.file=f.name; r.bytes=f.size; result.files.push(r);
+        tr.innerHTML=`<td>${f.name}</td><td>${r.schema}</td><td>${r.items}</td><td>${r.open_s}</td><td>${r.check_s}</td><td>${r.issues}</td><td>${r.top.map(x=>x[1]+'× '+x[0]).join('<br>')}</td>`;
+        log(`${f.name}: ${r.issues} issues, open ${r.open_s}s, check ${r.check_s}s`);
+      }catch(e){
+        result.files.push({file:f.name,error:String(e).slice(0,400)});
+        tr.innerHTML=`<td>${f.name}</td><td colspan="6" class="bad">Error: ${String(e).slice(0,300)}</td>`; log('ERROR '+f.name+': '+e);
+      }
+      await new Promise(r=>setTimeout(r,0));
+    }
+    setStatus('<span class="ok">Finished.</span> Click "Copy result" and paste it into the chat.'); document.title='(done) Feasibility test';
+  }catch(e){
+    result.error=String(e).slice(0,800); log('FAILED: '+e); setStatus('<span class="bad">Stopped: '+String(e).slice(0,200)+'</span> Click "Copy result" and paste it into the chat.');
+    document.title='(stopped) Feasibility test';
+  }
+  result.finished=new Date().toISOString(); $('copy').disabled=false; $('run').disabled=false;
+});
+$('copy').addEventListener('click',async()=>{
+  const txt='FEASIBILITY RESULT\n'+JSON.stringify(result,null,1)+'\n\nLOG\n'+logEl.textContent;
+  try{await navigator.clipboard.writeText(txt);$('copied').textContent='Copied. Paste it into the chat.';}
+  catch(e){const w=window.open('','_blank');w.document.write('<pre>'+txt.replace(/</g,'&lt;')+'</pre>');}
+});
+</script>
+</body>
+</html>
