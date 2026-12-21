@@ -187,10 +187,11 @@ footer p{margin:0 0 8px;max-width:100ch}
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
 <script>
-const APP_VERSION = '0.3.2-beta';
+const APP_VERSION = '0.4.0-beta';
 let ENGINE_VERSION = '';
 const WORKERS = 2;
-const FILE_TIMEOUT_MIN = 15; // a file that takes longer than this is stopped and marked 'Not checked'
+const FILE_TIMEOUT_MIN = 15;
+const LARGE_MB = 50; // files above this run one at a time, after the others, with a single worker // a file that takes longer than this is stopped and marked 'Not checked'
 const $ = id => document.getElementById(id);
 const FSA = 'showDirectoryPicker' in window;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -418,7 +419,12 @@ $('run').onclick = async () => {
   $('gauge').classList.add('busy');
 
   const jobs = [];
-  for (const g of sel) for (const f of g.files) jobs.push({ g, f });
+  for (const g of sel) for (const f of g.files) jobs.push({ g, f, size: 0 });
+  // large files run last and alone, so two big models are never held in memory at once
+  await Promise.all(jobs.map(async j => { try { j.size = (await j.f.get()).size; } catch (e) { j.size = 0; } }));
+  const isLarge = j => j.size > LARGE_MB * 1048576;
+  jobs.sort((a, b) => isLarge(a) - isLarge(b));
+  const nLarge = jobs.filter(isLarge).length;
   const total = jobs.length; let done = 0; const t0 = performance.now();
   const counts = { wait: total, fix: 0, ok: 0, warn: 0, stop: 0 };
   const per = new Map(sel.map(g => [g, { files: g.files.length, done: 0, fix: 0, ok: 0, warn: 0, stop: 0 }]));
@@ -443,7 +449,7 @@ $('run').onclick = async () => {
     document.title = `(${done}/${total}) BCA IFC Check & Repair`;
   };
   renderTiles(counts); drawPerf(); drawNow();
-  stats('Starting Python in the browser… the first time can take a minute.');
+  stats('Starting Python in the browser… the first time can take a minute.' + (nLarge ? ` ${nLarge} large file${nLarge > 1 ? 's' : ''} (over ${LARGE_MB} MB) will run last, one at a time.` : ''));
 
   const stamp = new Date().toLocaleString('en-SG');
   const outs = new Map(); const zip = !FSA ? new JSZip() : null;
@@ -508,8 +514,9 @@ $('run').onclick = async () => {
   });
 
   let next = 0;
-  const slotLoop = async (slot) => {
+  const slotLoop = async (slot, largeOk) => {
     while (next < total) {
+      if (!largeOk && isLarge(jobs[next])) return;   // leave large files for the single-worker phase
       const j = jobs[next++];
       const shown = (j.g.root ? '' : j.g.name + ' / ') + j.f.rel;
       nowSet.add(shown); drawNow();
@@ -526,7 +533,15 @@ $('run').onclick = async () => {
       await handle(j, shown, bytes, r.res, r.out);
     }
   };
-  await Promise.all(slots.map(slotLoop));
+  await Promise.all(slots.map(s => slotLoop(s, false)));
+  if (next < total) {
+    // large files: close all workers but one, then one file at a time
+    const keep = slots.find(s => s.w);
+    slots.forEach(s => { if (s !== keep && s.w) { s.w.terminate(); s.w = null; } });
+    let solo = keep;
+    if (!solo) { try { solo = { w: await startWorker() }; } catch (e) { solo = null; } }
+    if (solo) { stats(); await slotLoop(solo, true); if (solo.w) solo.w.terminate(); }
+  }
   slots.forEach(s => s.w && s.w.terminate());
   // if every worker failed to restart, the files not reached are reported, never left out
   while (next < total) {
