@@ -6,13 +6,14 @@ Per file:
   3. plan repairs B -> C -> D -> A on the in-memory model (nothing written yet)
   4. apply the plan as record-level text edits (untouched records stay byte-identical)
   5. full IFC4 check again; roll back if any new error appears
+  5b. before/after integrity check: roll back if anything changed that the repairs did not mean to change
   6. build report rows (to fix manually + repair log)
 """
 import re, os, json, time, tempfile, collections, uuid, copy, gc
 import ifcopenshell
 import ifcopenshell.validate as _validate
 
-ENGINE_VERSION = "0.2.1"
+ENGINE_VERSION = "0.3.0"
 
 # ------------------------------------------------------------------ check
 
@@ -664,6 +665,198 @@ def _dup_pset_names(model, iid):
         return []
 
 
+# ------------------------------------------------------------------ before/after integrity check
+# Plain helpers only: ifcopenshell.util.element needs numpy, which the browser build does not load.
+
+
+def _first(rels, attr):
+    for r in rels or []:
+        return getattr(r, attr, None)
+    return None
+
+
+def _type_of(o):
+    return _first(getattr(o, "IsTypedBy", None), "RelatingType")
+
+
+def _container(o):
+    return _first(getattr(o, "ContainedInStructure", None), "RelatingStructure")
+
+
+def _parent(o):
+    return _first(getattr(o, "Decomposes", None), "RelatingObject") or _first(getattr(o, "Nests", None), "RelatingObject")
+
+
+def _psets(o):
+    """Property sets and quantities as seen on the object: the type's sets, overridden by the object's own."""
+    out = {}
+    t = _type_of(o) if not o.is_a("IfcTypeObject") else None
+    sources = []
+    if t is not None:
+        sources += [d for d in (getattr(t, "HasPropertySets", None) or [])]
+    if o.is_a("IfcTypeObject"):
+        sources += [d for d in (getattr(o, "HasPropertySets", None) or [])]
+    for r in getattr(o, "IsDefinedBy", None) or []:
+        if r.is_a("IfcRelDefinesByProperties"):
+            d = r.RelatingPropertyDefinition
+            sources += list(d) if isinstance(d, (list, tuple)) else [d]
+    for d in sources:
+        items = getattr(d, "HasProperties", None) or getattr(d, "Quantities", None) or []
+        props = out.setdefault(getattr(d, "Name", None) or d.is_a(), {})
+        for it in items:
+            props[getattr(it, "Name", None)] = _deep(it)
+    return tuple(sorted((k, tuple(sorted(v.items(), key=lambda kv: str(kv[0])))) for k, v in out.items()))
+
+
+def _mats(o):
+    out = []
+    for r in getattr(o, "HasAssociations", None) or []:
+        if r.is_a("IfcRelAssociatesMaterial"):
+            out.append(_deep(r.RelatingMaterial))
+    return tuple(sorted(out, key=str))
+
+
+def _shape(p):
+    r = getattr(p, "Representation", None)
+    if r is None:
+        return None
+    out = []
+    for rep in r.Representations or []:
+        out.append((rep.RepresentationIdentifier, rep.RepresentationType, len(rep.Items or []),
+                    tuple(sorted(i.is_a() for i in rep.Items or []))))
+    return tuple(sorted(out, key=str))
+
+
+def _deep(v, depth=0):
+    """Plain, comparable form of an attribute value, following references (no numpy needed)."""
+    if depth > 40:
+        return "..."
+    if isinstance(v, ifcopenshell.entity_instance):
+        try:
+            return (v.is_a(),) + tuple(_deep(x, depth + 1) for x in v)
+        except Exception:
+            return (v.is_a(), "?")
+    if isinstance(v, (list, tuple)):
+        return tuple(_deep(x, depth + 1) for x in v)
+    if isinstance(v, float):
+        return round(v, 9)
+    return v
+
+
+def _place(p):
+    pl = getattr(p, "ObjectPlacement", None)
+    return None if pl is None else _deep(pl)
+
+
+def _gid(x):
+    return getattr(x, "GlobalId", None) if x is not None else None
+
+
+
+def _raw(text, iid):
+    try:
+        return re.sub(rb"\s+", b"", text.record(iid))
+    except Exception:
+        return None
+
+
+def snapshot(model, text):
+    """What each object and type carries that a repair must not lose or change by accident.
+    An element whose line cannot be read (malformed export) is compared by its raw line instead."""
+    objs, types = {}, {}
+    for o in model.by_type("IfcObject"):
+        try:
+            objs[o.GlobalId] = _snap_obj(o)
+        except Exception:
+            objs["#%d" % o.id()] = {"class": "unreadable element", "name": "#%d" % o.id(), "raw": _raw(text, o.id())}
+    for t in model.by_type("IfcTypeObject"):
+        try:
+            types[t.GlobalId] = {"class": t.is_a(), "name": t.Name, "psets": _psets(t), "materials": _mats(t)}
+        except Exception:
+            types["#%d" % t.id()] = {"class": "unreadable type", "name": "#%d" % t.id(), "psets": _raw(text, t.id()), "materials": None}
+    return objs, types
+
+
+def _snap_obj(o):
+        t = _type_of(o)
+        return {
+            "class": o.is_a(),
+            "name": o.Name,
+            "objecttype": getattr(o, "ObjectType", None),
+            "predefined": getattr(o, "PredefinedType", None),
+            "container": _gid(_container(o)),
+            "parent": _gid(_parent(o)),
+            "groups": tuple(sorted(r.RelatingGroup.GlobalId for r in getattr(o, "HasAssignments", []) or []
+                                   if r.is_a("IfcRelAssignsToGroup"))),
+            "type_name": t.Name if t is not None else None,
+            "type_class": t.is_a() if t is not None else None,
+            "psets": _psets(o),
+            "materials": _mats(o),
+            "shape": _shape(o) if o.is_a("IfcProduct") else None,
+            "place": _place(o) if o.is_a("IfcProduct") else None,
+        }
+
+
+def integrity_diff(before_model, after_model, removed_ids, before_text=None, after_text=None):
+    """Compare before and after. Allowed: objects/types removed by the plan (B, C cleanup),
+    space boundaries removed by C, and a type changing class (D). Returns a list of problems."""
+    removed_g = set()
+    for iid in removed_ids:
+        try:
+            removed_g.add("#%d" % iid)
+            g = getattr(before_model.by_id(iid), "GlobalId", None)
+            if g:
+                removed_g.add(g)
+        except Exception:
+            pass
+    ob, tb = snapshot(before_model, before_text)
+    oa, ta = snapshot(after_model, after_text)
+    probs = []
+    # removals are checked on their own merits, not trusted because they were planned:
+    # only an element with no shape may go - an empty container (B) or a part of one being removed
+    for iid in removed_ids:
+        try:
+            e = before_model.by_id(iid)
+        except Exception:
+            continue
+        if not e.is_a("IfcObject"):
+            continue
+        if not e.is_a("IfcProduct") or e.Representation is not None:
+            probs.append(f"{e.is_a()} '{getattr(e, 'Name', '')}' ({getattr(e, 'GlobalId', iid)}) would be removed but it is not an empty element")
+            continue
+        parent = _parent(e)
+        if not (any(e.is_a(c) for c in CONTAINER_CLASSES) or (parent is not None and parent.id() in removed_ids)):
+            probs.append(f"{e.is_a()} '{e.Name}' ({e.GlobalId}) would be removed but it is not an empty container or part of one")
+    for g, b in ob.items():
+        if g in removed_g:
+            if g in oa:
+                probs.append(f"{b['class']} {g} should have been removed but is still there")
+            continue
+        a = oa.get(g)
+        if a is None:
+            probs.append(f"{b['class']} '{b['name']}' ({g}) was lost")
+            continue
+        for k in b:
+            if k == "type_class":
+                continue          # D changes the type's class on purpose
+            if a[k] != b[k]:
+                probs.append(f"{b['class']} '{b['name']}' ({g}): {k} changed")
+    for g in oa:
+        if g not in ob:
+            probs.append(f"{oa[g]['class']} {g} appeared after repair")
+    for g, b in tb.items():
+        if g in removed_g:
+            continue
+        a = ta.get(g)
+        if a is None:
+            probs.append(f"type {b['class']} '{b['name']}' ({g}) was lost")
+            continue
+        for k in ("name", "psets", "materials"):
+            if a[k] != b[k]:
+                probs.append(f"type {b['class']} '{b['name']}' ({g}): {k} changed")
+    return probs
+
+
 # ------------------------------------------------------------------ main entry
 
 def _schema_of(data: bytes):
@@ -739,6 +932,11 @@ def process(data: bytes, name: str, repair: bool = True, tmpdir: str = None):
                 with open(p2, "wb") as fh:
                     fh.write(new)
                 new_model = ifcopenshell.open(p2)
+                probs = integrity_diff(model, new_model, plan.delete, text, StepText(new))
+                res["integrity_checked"] = True
+                if probs:
+                    raise RuntimeError("before/after check: " + "; ".join(probs[:5]) +
+                                       (f" (+{len(probs) - 5} more)" if len(probs) > 5 else ""))
                 # only now, with every step passed, is the repaired file accepted
                 res["status"] = "repaired"
                 res["output"] = new
