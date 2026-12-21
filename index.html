@@ -2,142 +2,512 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Feasibility test – BCA Test Model IFC Check &amp; Repair</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BCA Test Model IFC Check &amp; Repair (BETA)</title>
 <style>
-  body{font-family:Arial,Helvetica,sans-serif;margin:24px;max-width:980px;color:#222;line-height:1.45}
-  h1{font-size:20px;margin:0 0 4px}
-  .sub{color:#666;margin:0 0 18px;font-size:13px}
-  .step{border:1px solid #ddd;border-radius:6px;padding:12px 14px;margin:10px 0}
-  .step h2{font-size:15px;margin:0 0 6px}
-  .note{color:#b00020;font-weight:bold}
-  button{padding:7px 14px;font-size:14px;cursor:pointer}
-  button:disabled{opacity:.5;cursor:default}
-  select,input{font-size:13px}
-  #log{background:#f6f6f6;border:1px solid #ddd;padding:10px;font:12px/1.4 Consolas,monospace;white-space:pre-wrap;max-height:300px;overflow:auto}
-  table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
-  th,td{border:1px solid #ccc;padding:5px 7px;text-align:left;vertical-align:top}
-  th{background:#eef2f7}
-  .ok{color:#137333;font-weight:bold}.bad{color:#b00020;font-weight:bold}
-  .spin{display:inline-block;width:12px;height:12px;border:2px solid #9ab;border-top-color:#246;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:middle;margin-right:6px}
-  @keyframes s{to{transform:rotate(360deg)}}
+@font-face{font-family:Plex;src:url(vendor/fonts/ibm-plex-sans-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:Plex;src:url(vendor/fonts/ibm-plex-sans-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:Plex;src:url(vendor/fonts/ibm-plex-sans-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:Plex;src:url(vendor/fonts/ibm-plex-sans-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:PlexMono;src:url(vendor/fonts/ibm-plex-mono-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:PlexMono;src:url(vendor/fonts/ibm-plex-mono-latin-500-normal.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:PlexMono;src:url(vendor/fonts/ibm-plex-mono-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+:root{
+  --bg:#FFFFFF; --ink:#111111; --ink2:#5C5C5C; --line:#111111; --hair:#E2E2E2; --soft:#F4F5F7;
+  --cx:#0A5CFE; --cx-dk:#0848C8; --cx-light:#24B6FF; --cx-tint:#EEF4FF;
+  --c-wait:#6E6E6E; --c-run:#111111; --c-ok:#0B7A3E; --c-warn:#B54708; --c-stop:#C8102E;
+  --sans:Plex,"Segoe UI",Arial,sans-serif; --mono:PlexMono,Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+a{color:var(--cx)}
+:focus-visible{outline:3px solid var(--cx);outline-offset:2px}
+.wrap{max-width:1200px;margin:0 auto;padding:0 28px 44px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 28px}
+.tag{color:var(--cx);font:700 12px/1 var(--mono);letter-spacing:.1em;border:2px solid var(--cx);padding:6px 8px}
+.ver{font:12px var(--mono);color:var(--ink2)}
+.intro{padding:14px 0 26px;border-bottom:3px solid var(--line)}
+.intro h1{margin:0;font-size:44px;line-height:1.05;letter-spacing:-.02em;font-weight:700;max-width:16ch}
+.intro p{margin:12px 0 0;color:var(--ink2);max-width:72ch}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
+.step{display:grid;grid-template-columns:56px 1fr;padding:22px 0 24px;border-bottom:1px solid var(--hair)}
+.num{font:700 30px/1 var(--sans);color:var(--cx)}
+.step h2{margin:0 0 4px;font-size:20px;font-weight:600}
+.lead{margin:0 0 12px;color:var(--ink2)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+button{font:600 15px/1 var(--sans);min-height:44px;padding:0 18px;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:0;cursor:pointer;transition:background .15s,color .15s}
+button:hover:not(:disabled){background:var(--ink);color:#fff}
+button.go{background:var(--cx);border-color:var(--cx);color:#fff;min-width:170px;font-size:16px}
+button.go:hover:not(:disabled){background:var(--cx-dk);border-color:var(--cx-dk)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.meta{font:14px/1.4 var(--mono);color:var(--ink2)}
+table{border-collapse:collapse;width:100%}
+th{font:600 12px/1 var(--mono);letter-spacing:.05em;text-transform:uppercase;text-align:left;padding:10px 12px;border-bottom:2px solid var(--line);background:#fff;position:sticky;top:0}
+td{padding:9px 12px;border-bottom:1px solid var(--hair);font-size:15px}
+td.n,th.n{text-align:right;font-family:var(--mono);white-space:nowrap}
+.pick td:first-child,.pick th:first-child{width:44px}
+.pick input{width:18px;height:18px;accent-color:var(--cx);cursor:pointer}
+.pick tbody tr{cursor:pointer}.pick tbody tr:hover td{background:var(--soft)}
+.scroll{max-height:290px;overflow:auto}
+.out{border:2px solid var(--line);padding:12px 14px;line-height:1.75}
+code{font:500 13.5px var(--mono);background:var(--soft);padding:1px 5px}
+.seg{display:inline-flex;border:2px solid var(--line)}
+.seg label{display:flex;align-items:center;gap:8px;padding:0 14px;min-height:40px;cursor:pointer;font-weight:500;font-size:15px}
+.seg label+label{border-left:2px solid var(--line)}
+.seg input{accent-color:var(--cx);width:16px;height:16px}
+.seg label:has(input:checked){background:var(--ink);color:#fff}
+.note{display:flex;gap:12px;align-items:flex-start;border-left:6px solid var(--cx);background:var(--cx-tint);padding:12px 14px;margin:4px 0 14px}
+.note .ni{color:var(--cx);font:700 22px/1 var(--sans)}
+.note p{margin:0;font-weight:600}
+.alert{display:none;border-left:6px solid var(--c-stop);background:#FDECEE;color:var(--c-stop);padding:12px 14px;font-weight:600;margin:16px 0 0}
+#progress{display:none;margin-top:16px}
+.gauge{height:12px;background:var(--soft);position:relative;overflow:hidden}
+.gauge .fill{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,var(--cx),var(--cx-light));transition:width .35s ease-out;overflow:hidden}
+.gauge.busy .fill::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:sheen 1.4s linear infinite}
+@keyframes sheen{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.readout{display:flex;flex-wrap:wrap;gap:6px 22px;font:500 14px/1.3 var(--mono);margin:10px 0 14px;color:var(--ink2)}
+.readout b{color:var(--ink);font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:0 0 14px}
+.tile{border:2px solid var(--line);padding:12px 14px}
+.th{display:flex;gap:7px;align-items:center;font-weight:600;font-size:13px}
+.th svg{width:17px;height:17px;flex:none}
+.tn{font:600 34px/1.1 var(--mono);margin:6px 0 2px}
+.td{font-size:12.5px;color:var(--ink2);line-height:1.35}
+.t-wait .th{color:var(--c-wait)}.t-fix .th,.t-ok .th{color:var(--c-ok)}.t-warn .th{color:var(--c-warn)}.t-stop .th{color:var(--c-stop)}
+.now{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;font-size:14px;margin:0 0 14px;min-height:22px}
+.now .f{font-family:var(--mono);color:var(--ink2);font-size:13px}
+.st{display:inline-flex;gap:7px;align-items:center;font-weight:600}
+.st svg{width:16px;height:16px}
+.spin svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#perf td{font-size:14px}
+#summary{display:none;margin-top:18px;border-left:6px solid var(--c-ok);background:#EEF7F1;padding:14px 18px}
+#summary h3{margin:0 0 6px;font-size:18px;color:var(--c-ok)}
+#summary ul{margin:6px 0 8px;padding-left:20px}
+#summary li{margin:5px 0;line-height:1.7}
+footer{border-top:3px solid var(--line);margin-top:26px;padding-top:14px;font-size:13px;color:var(--ink2)}
+footer p{margin:0 0 8px;max-width:100ch}
+.modal{position:fixed;inset:0;background:rgba(17,17,17,.55);display:flex;align-items:center;justify-content:center;padding:18px;z-index:20}
+.sheet{background:#fff;max-width:620px;width:100%;border-top:6px solid var(--cx);padding:22px 24px 24px}
+.sheet .tag{display:inline-block;margin-bottom:12px}
+.sheet h2{margin:0 0 10px;font-size:24px;letter-spacing:-.01em}
+.sheet ol{margin:0 0 18px;padding:0;list-style:none;counter-reset:c}
+.sheet li{counter-increment:c;display:grid;grid-template-columns:30px 1fr;padding:7px 0;border-bottom:1px solid var(--hair)}
+.sheet li::before{content:counter(c);font:700 15px/1.5 var(--sans);color:var(--cx)}
+@media (max-width:900px){.pair{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:560px){.intro h1{font-size:32px}.step{grid-template-columns:40px 1fr}.tiles{grid-template-columns:repeat(2,1fr)}.wrap,.top{padding-left:16px;padding-right:16px}}
+@media (prefers-reduced-motion:reduce){.gauge.busy .fill::after,.spin svg{animation:none}*{transition:none!important}}
 </style>
 </head>
 <body>
-<p style="background:#b00020;color:#fff;padding:6px 10px;border-radius:4px;font-weight:bold;margin:0 0 10px">For BCA work only – BETA (feasibility test)</p>
-<h1>Feasibility test – full IFC4 check in the browser</h1>
-<p class="sub">Test page only (not the tool). Everything runs in this browser tab. Your IFC files are read on your computer and are not uploaded.</p>
-<p class="note">Keep this page open and on screen until the test is finished.</p>
-
-<div class="step"><h2>Built in</h2><div>Python (Pyodide 0.29.5), ifcopenshell 0.8.5 and the supporting packages are loaded from this site. Nothing to download.</div></div>
-<div class="step">
-  <h2>Step 1 – Choose a few IFC files to test</h2>
-  <div>Pick 3–10 small IFC files. If you have them, include the two sample files I sent earlier:
-  <i>BC-E.3.3.EX1_rt_ns_owner_info - ORIGINAL.ifc</i> (expected 32 issues) and
-  <i>… - REPAIRED (space boundaries).ifc</i> (expected 24 issues).</div>
-  <p><input type="file" id="ifcs" accept=".ifc" multiple></p>
+<div class="modal" id="disclaimer" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <div class="sheet">
+    <span class="tag">CORENET X TEST MODELS · BETA</span>
+    <h2 id="dTitle">Before you start</h2>
+    <ol>
+      <li><span>This tool is provided by BCA to check and repair IFC test models prepared for CORENET X test scenarios and common concepts. <b>Please use it only for this purpose.</b></span></li>
+      <li><span>Your files are processed in your browser, on your computer. They are not uploaded or stored anywhere.</span></li>
+      <li><span>Your original files are not changed. Repaired copies are saved in a separate folder.</span></li>
+      <li><span>The repaired files and reports are provided as is. Check the results before you use or submit them.</span></li>
+      <li><span>This is a beta version and may change.</span></li>
+      <li><span>Questions: <a href="mailto:ho_kah_chun@bca.gov.sg">ho_kah_chun@bca.gov.sg</a></span></li>
+    </ol>
+    <button class="go" id="agree">I understand</button>
+  </div>
 </div>
 
-<div class="step">
-  <h2>Step 2 – Run the test</h2>
-  <button id="run">Run test</button> <span id="status"></span>
-  <table id="res" style="display:none"><thead><tr><th>File</th><th>Schema</th><th>Items</th><th>Open (s)</th><th>Full IFC4 check (s)</th><th>Issues found</th><th>Most common issues</th></tr></thead><tbody></tbody></table>
+<div class="top"><span class="tag">CORENET X TEST MODELS · BETA</span><span class="ver" id="ver"></span></div>
+<div class="wrap">
+  <div class="intro">
+    <h1>BCA Test Model IFC Check &amp; Repair</h1>
+    <p>Checks IFC4 test models against the full IFC4 schema and rules, repairs known Revit export problems, and lists what must be fixed in the model. <b>Provided by BCA for CORENET X test models.</b></p>
+    <div class="alert" id="interrupted" role="alert">The last run was stopped before it finished (the page was closed, reloaded or put to sleep). Please run it again.</div>
+  </div>
+
+  <div class="pair">
+    <section class="step" aria-labelledby="h1">
+      <div class="num" aria-hidden="true">1</div>
+      <div>
+        <h2 id="h1">Choose the IFC files</h2>
+        <p class="lead">Choose the folder that holds your test folders, then tick which folders to check. Subfolders are included.</p>
+        <div class="row">
+          <button id="pickFolder">Choose folder…</button>
+          <button id="pickFiles">Choose files…</button>
+          <input type="file" id="filesInput" accept=".ifc" multiple hidden>
+          <input type="file" id="dirInput" webkitdirectory hidden>
+        </div>
+        <div class="meta" id="pickInfo" aria-live="polite"></div>
+        <div id="folderBox" style="display:none;margin-top:10px" class="scroll">
+          <table class="pick">
+            <thead><tr><th><input type="checkbox" id="all" checked aria-label="Select all folders"></th><th>Folder</th><th class="n">IFC files</th></tr></thead>
+            <tbody id="folders"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" aria-labelledby="h2">
+      <div class="num" aria-hidden="true">2</div>
+      <div>
+        <h2 id="h2">Output</h2>
+        <div class="out" id="outInfo">Choose files first.</div>
+        <div class="row">
+          <button id="changeOut" disabled>Change output location…</button>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Mode">
+          <label><input type="radio" name="mode" value="repair" checked> Check and repair</label>
+          <label><input type="radio" name="mode" value="check"> Check only</label>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="step" aria-labelledby="h3">
+    <div class="num" aria-hidden="true">3</div>
+    <div>
+      <h2 id="h3">Run</h2>
+      <div class="note"><span class="ni" aria-hidden="true">!</span><p>Keep this page open until the run is finished. Do not close this tab, switch to other tabs for long, or let your computer go to sleep. If the page is paused, the check stops and you will need to run it again.</p></div>
+      <button class="go" id="run" disabled>Run</button>
+      <div id="progress">
+        <div class="gauge" id="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progress"><div class="fill"></div></div>
+        <div class="readout" id="stats" aria-live="polite"></div>
+        <div class="tiles" id="tiles"></div>
+        <div class="now" id="now"></div>
+        <table id="perf"><thead><tr><th>Folder</th><th class="n">Files</th><th class="n">Done</th><th class="n">Repaired</th><th class="n">No issues</th><th class="n">Manual fix</th><th class="n">Not checked</th></tr></thead><tbody id="perfRows"></tbody></table>
+      </div>
+      <div id="summary" role="status"></div>
+    </div>
+  </section>
+
+  <footer>
+    <p><b>Disclaimer.</b> Provided by BCA for checking and repairing IFC test models for CORENET X test scenarios and common concepts. Please use it only for this purpose. Files are processed in your browser and are not uploaded or stored anywhere. Original files are not changed; repaired copies are saved in a separate folder. Results are provided as is – check them before you use or submit them. Beta version, may change. Questions: <a href="mailto:ho_kah_chun@bca.gov.sg">ho_kah_chun@bca.gov.sg</a></p>
+  </footer>
 </div>
 
-<div class="step">
-  <h2>Step 3 – Send the result back</h2>
-  <button id="copy" disabled>Copy result</button> <span id="copied" style="color:#137333"></span>
-  <div style="font-size:12px;color:#666;margin-top:4px">Click, then paste the result into the chat.</div>
-</div>
-
-<h2 style="font-size:15px">Log</h2>
-<div id="log"></div>
-
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
 <script>
-const $=id=>document.getElementById(id);
-const logEl=$('log'); const result={browser:navigator.userAgent,started:new Date().toISOString(),steps:[],files:[]};
-function log(m){const t=new Date().toLocaleTimeString();logEl.textContent+=`[${t}] ${m}\n`;logEl.scrollTop=logEl.scrollHeight;}
-function setStatus(html){$('status').innerHTML=html;}
-function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('Could not load '+src));document.head.appendChild(s);});}
+const APP_VERSION = '0.3.0-beta';
+const WORKERS = 2;
+const $ = id => document.getElementById(id);
+const FSA = 'showDirectoryPicker' in window;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+$('ver').textContent = `v${APP_VERSION} · IFC4 · IfcOpenShell 0.8.5 · runs in this browser only`;
 
-$('run').addEventListener('click',async()=>{
-  const ifcs=[...$('ifcs').files];
-  if(!ifcs.length){alert('Step 1: please choose at least one IFC file.');return;}
-  $('run').disabled=true; document.title='(running) Feasibility test';
-  const T=()=>performance.now();
-  const WHL='ifcopenshell-0.8.5-cp313-cp313-pyodide_2025_0_wasm32.whl';
-  const base=new URL('./',location.href).href;
-  try{
-    result.wheel=WHL; result.pyodide='0.29.5 (self-hosted)'; result.page=location.href;
-    setStatus('<span class="spin"></span>Loading Python in the browser (first time can take a minute)…');
-    let t=T(); log('Loading Pyodide 0.29.5 from this site …');
-    await loadScript(base+'pyodide/pyodide.js');
-    const py=await loadPyodide({indexURL:base+'pyodide/'});
-    result.steps.push(['load_pyodide_s',((T()-t)/1000).toFixed(1)]); log('Pyodide loaded in '+((T()-t)/1000).toFixed(1)+' s. Python '+py.version);
+/* icons (SVG + text label, never colour alone) */
+const P = 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"';
+const ICON = {
+  wait: `<svg ${P}><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  run: `<svg ${P}><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>`,
+  ok: `<svg ${P}><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>`,
+  fix: `<svg ${P}><path d="M14.7 6.3a4 4 0 0 0 5 5L13 18l-3 1 1-3 6.7-6.7"/><path d="M4 20l5-5"/></svg>`,
+  warn: `<svg ${P}><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>`,
+  stop: `<svg ${P}><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="m9 9 6 6M15 9l-6 6"/></svg>`
+};
+const TILES = [
+  ['wait', 'Waiting', 'not started yet'],
+  ['fix', 'Repaired', 'repaired, nothing left to fix'],
+  ['ok', 'No issues', 'passed, copied unchanged'],
+  ['warn', 'Needs manual fix', 'listed in “To fix manually”'],
+  ['stop', 'Not checked', 'not IFC4 / could not open / left unchanged']
+];
+function renderTiles(c) {
+  $('tiles').innerHTML = TILES.map(([k, l, d]) => `<div class="tile t-${k}"><div class="th">${ICON[k]}<span>${l}</span></div><div class="tn">${c[k] || 0}</div><div class="td">${d}</div></div>`).join('');
+}
 
-    setStatus('<span class="spin"></span>Installing ifcopenshell…'); t=T();
-    for(const w of ["iniconfig-2.3.1-py3-none-any.whl", "micropip-0.11.1-py3-none-any.whl", "packaging-26.2-py3-none-any.whl", "pluggy-1.7.0-py3-none-any.whl", "pygments-2.21.0-py3-none-any.whl", "pytest-9.2.0-py3-none-any.whl", "typing_extensions-4.16.0-py3-none-any.whl"]){
-      const r=await fetch(base+'wheels/'+w); if(!r.ok) throw new Error('Could not load '+w+' ('+r.status+')');
-      py.unpackArchive(await r.arrayBuffer(),'wheel');
-    }
-    const r=await fetch(base+'wheels/'+WHL); if(!r.ok) throw new Error('Could not load '+WHL+' ('+r.status+')');
-    py.FS.writeFile('/tmp/'+WHL,new Uint8Array(await r.arrayBuffer()));
-    log('Wheel downloaded in '+((T()-t)/1000).toFixed(1)+' s.');
-    await py.runPythonAsync(`
-import sys, types
-_sql=types.ModuleType('ifcopenshell.sql')
-class sqlite:
-    def __init__(self,*a,**k): raise RuntimeError('SQLite IFC files are not supported in this tool')
-class sqlite_entity: pass
-_sql.sqlite=sqlite; _sql.sqlite_entity=sqlite_entity
-sys.modules['ifcopenshell.sql']=_sql
-`);
-    await py.runPythonAsync("import micropip\nawait micropip.install('emfs:/tmp/"+WHL+"', deps=False)");
-    await py.runPythonAsync('import ifcopenshell, ifcopenshell.validate');
-    const iosv=py.runPython('ifcopenshell.version');
-    result.ifcopenshell=String(iosv); result.steps.push(['install_ifcopenshell_s',((T()-t)/1000).toFixed(1)]);
-    log('ifcopenshell '+iosv+' installed in '+((T()-t)/1000).toFixed(1)+' s.');
+/* disclaimer every time */
+$('agree').focus();
+$('agree').onclick = () => { $('disclaimer').style.display = 'none'; $('pickFolder').focus(); };
+try { if (sessionStorage.getItem('bcaRun') === 'running') $('interrupted').style.display = 'block'; } catch (e) {}
 
-    py.runPython(`
-import ifcopenshell, ifcopenshell.validate, time, json, collections
-def run_one(path):
-    out={}
-    t=time.time(); f=ifcopenshell.open(path); out['open_s']=round(time.time()-t,2)
-    out['schema']=f.schema; out['items']=len(list(f))
-    h=ifcopenshell.validate.json_logger(); t=time.time()
-    ifcopenshell.validate.validate(path, h, express_rules=True)
-    out['check_s']=round(time.time()-t,2); out['issues']=len(h.statements)
-    out['top']=collections.Counter(str(s.get('message')).split('\\n')[0][:90] for s in h.statements).most_common(5)
-    return json.dumps(out)
-`);
-    $('res').style.display='';
-    let i=0;
-    for(const f of ifcs){
-      i++; setStatus(`<span class="spin"></span>Checking ${i} of ${ifcs.length}: ${f.name}`); document.title=`(${i}/${ifcs.length}) Feasibility test`;
-      const tr=document.createElement('tr'); tr.innerHTML=`<td>${f.name}</td><td colspan="6"><span class="spin"></span>checking…</td>`; $('res').tBodies[0].appendChild(tr);
-      try{
-        py.FS.writeFile('/tmp/in.ifc',new Uint8Array(await f.arrayBuffer()));
-        const r=JSON.parse(py.globals.get('run_one')('/tmp/in.ifc'));
-        r.file=f.name; r.bytes=f.size; result.files.push(r);
-        tr.innerHTML=`<td>${f.name}</td><td>${r.schema}</td><td>${r.items}</td><td>${r.open_s}</td><td>${r.check_s}</td><td>${r.issues}</td><td>${r.top.map(x=>x[1]+'× '+x[0]).join('<br>')}</td>`;
-        log(`${f.name}: ${r.issues} issues, open ${r.open_s}s, check ${r.check_s}s`);
-      }catch(e){
-        result.files.push({file:f.name,error:String(e).slice(0,400)});
-        tr.innerHTML=`<td>${f.name}</td><td colspan="6" class="bad">Error: ${String(e).slice(0,300)}</td>`; log('ERROR '+f.name+': '+e);
-      }
-      await new Promise(r=>setTimeout(r,0));
-    }
-    setStatus('<span class="ok">Finished.</span> Click "Copy result" and paste it into the chat.'); document.title='(done) Feasibility test';
-  }catch(e){
-    result.error=String(e).slice(0,800); log('FAILED: '+e); setStatus('<span class="bad">Stopped: '+String(e).slice(0,200)+'</span> Click "Copy result" and paste it into the chat.');
-    document.title='(stopped) Feasibility test';
+/* state */
+let groups = [];
+let outHandle = null;
+let parentName = '';
+let running = false;
+const isIfc = n => /\.ifc$/i.test(n);
+
+async function walk(dir, prefix, out) {
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === 'file' && isIfc(name)) out.push({ rel: prefix + name, get: () => h.getFile() });
+    else if (h.kind === 'directory') await walk(h, prefix + name + '/', out);
   }
-  result.finished=new Date().toISOString(); $('copy').disabled=false; $('run').disabled=false;
-});
-$('copy').addEventListener('click',async()=>{
-  const txt='FEASIBILITY RESULT\n'+JSON.stringify(result,null,1)+'\n\nLOG\n'+logEl.textContent;
-  try{await navigator.clipboard.writeText(txt);$('copied').textContent='Copied. Paste it into the chat.';}
-  catch(e){const w=window.open('','_blank');w.document.write('<pre>'+txt.replace(/</g,'&lt;')+'</pre>');}
-});
+}
+
+$('pickFolder').onclick = async () => {
+  if (!FSA) { $('dirInput').click(); return; }
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'bca-ifc-in', mode: 'readwrite' }); } catch (e) { return; }
+  outHandle = h; parentName = h.name;
+  $('pickInfo').textContent = 'Reading folder…';
+  groups = [];
+  const rootFiles = [];
+  for await (const [name, sub] of h.entries()) {
+    if (sub.kind === 'directory') {
+      if (/_repaired( \(\d+\))?$/.test(name)) continue;
+      const files = []; await walk(sub, '', files);
+      if (files.length) groups.push({ name, files, checked: true });
+    } else if (isIfc(name)) rootFiles.push({ rel: name, get: () => sub.getFile() });
+  }
+  groups.sort((a, b) => a.name.localeCompare(b.name));
+  if (rootFiles.length) groups.unshift({ name: h.name, files: rootFiles, checked: true, root: true });
+  showGroups();
+};
+
+$('dirInput').onchange = () => {
+  const fl = [...$('dirInput').files].filter(f => isIfc(f.name));
+  if (!fl.length) return;
+  parentName = fl[0].webkitRelativePath.split('/')[0];
+  const map = new Map();
+  for (const f of fl) {
+    const parts = f.webkitRelativePath.split('/');
+    const g = parts.length > 2 ? parts[1] : parentName;
+    const rel = parts.length > 2 ? parts.slice(2).join('/') : parts.slice(1).join('/');
+    if (!map.has(g)) map.set(g, { name: g, files: [], checked: true, root: parts.length <= 2 });
+    map.get(g).files.push({ rel, get: async () => f });
+  }
+  groups = [...map.values()].sort((a, b) => (b.root - a.root) || a.name.localeCompare(b.name));
+  outHandle = null;
+  showGroups();
+};
+
+$('pickFiles').onclick = () => $('filesInput').click();
+$('filesInput').onchange = () => {
+  const fl = [...$('filesInput').files].filter(f => isIfc(f.name));
+  if (!fl.length) return;
+  outHandle = null; parentName = 'Selected files';
+  groups = [{ name: 'Selected files', files: fl.map(f => ({ rel: f.name, get: async () => f })), checked: true, root: true }];
+  showGroups();
+};
+
+const label = g => g.root ? (g.name === 'Selected files' ? 'Selected files' : `Files directly in “${g.name}”`) : g.name;
+function showGroups() {
+  const box = $('folders'); box.innerHTML = '';
+  const total = groups.reduce((s, g) => s + g.files.length, 0);
+  $('pickInfo').textContent = `${parentName} · ${total} IFC file${total === 1 ? '' : 's'}`;
+  $('folderBox').style.display = groups.length ? 'block' : 'none';
+  for (const g of groups) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><input type="checkbox" ${g.checked ? 'checked' : ''}></td><td></td><td class="n">${g.files.length}</td>`;
+    tr.children[1].textContent = label(g);
+    const cb = tr.querySelector('input'); cb.setAttribute('aria-label', label(g));
+    cb.onchange = () => { g.checked = cb.checked; $('all').checked = groups.every(x => x.checked); updateOut(); };
+    tr.onclick = e => { if (e.target !== cb) { cb.checked = !cb.checked; cb.onchange(); } };
+    box.appendChild(tr);
+  }
+  $('all').checked = groups.every(g => g.checked);
+  updateOut();
+}
+$('all').onchange = e => { groups.forEach(g => g.checked = e.target.checked); showGroups(); };
+
+function updateOut() {
+  const sel = groups.filter(g => g.checked);
+  $('run').disabled = !sel.length || running;
+  $('changeOut').disabled = !FSA || !groups.length || running;
+  if (!sel.length) { $('outInfo').textContent = 'Choose files first.'; return; }
+  if (!FSA) { $('outInfo').innerHTML = 'This browser cannot save into folders, so the results will be downloaded as one zip file. Use Chrome or Edge to save straight into folders.'; return; }
+  if (!outHandle) { $('outInfo').innerHTML = 'You will be asked where to save the results when you click Run.'; return; }
+  $('outInfo').innerHTML = `Saved in <code>${esc(outHandle.name)}</code>, for each checked folder: a <code>…_repaired</code> folder with the complete set (repaired files end with <code>_repaired.ifc</code>; files with nothing to repair are copied unchanged), plus <code>… - To fix manually.xlsx</code> (what must be fixed in the model and exported again) and <code>… - Repair log.xlsx</code> (what the tool changed in each file). Nothing is overwritten.`;
+}
+$('changeOut').onclick = async () => {
+  try { outHandle = await window.showDirectoryPicker({ id: 'bca-ifc-out', mode: 'readwrite' }); updateOut(); } catch (e) {}
+};
+
+/* output helpers */
+async function exists(dir, name) {
+  try { await dir.getDirectoryHandle(name); return true; } catch (e) {}
+  try { await dir.getFileHandle(name); return true; } catch (e) {}
+  return false;
+}
+async function freeName(dir, base, ext) {
+  let n = base + ext, i = 2;
+  while (await exists(dir, n)) n = `${base} (${i++})${ext}`;
+  return n;
+}
+async function writeFile(dir, relPath, bytes) {
+  const parts = relPath.split('/'); const fname = parts.pop();
+  for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
+  const fh = await dir.getFileHandle(fname, { create: true });
+  const w = await fh.createWritable(); await w.write(bytes); await w.close();
+}
+const repairedName = rel => rel.replace(/\.ifc$/i, '') + '_repaired.ifc';
+
+/* reports */
+const RESULT_TEXT = {
+  repaired: 'Repaired', no_repair_needed: 'No repair needed', rolled_back: 'Left unchanged (could not repair safely)',
+  not_ifc4: 'Not checked (not IFC4)', cannot_open: 'Not checked (could not open)', check_only: 'Checked only', error: 'Not checked (tool error)'
+};
+function makeReports(results, stamp) {
+  const foot = [[], [`BCA Test Model IFC Check & Repair ${APP_VERSION} · run on ${stamp} · Provided by BCA for CORENET X test models`]];
+  const fix = [['File name', 'Error', 'What to fix']];
+  const log = [['File name', 'Result', 'IFC4 errors before', 'IFC4 errors after', 'Empty elements removed (B)', 'Space boundaries removed (C)', 'Type links fixed (D)', 'Unused shape data removed (A)', 'Repairs made', 'Note']];
+  for (const r of results) {
+    for (const [el, err, what] of (r.manual || [])) fix.push([r.rel, el ? `${el}: ${err}` : err, what]);
+    const c = r.counts || {};
+    const steps = (r.log && r.log.length ? r.log : (r.planned || [])).map(x => `${x[0]}: ${x[1]} – ${x[2]}`).join('\n');
+    log.push([r.rel, RESULT_TEXT[r.status] || r.status, r.before ?? '', r.after ?? '', c.B || 0, c.C || 0, c.D || 0, c.A || 0,
+      (r.status === 'check_only' && steps ? 'Would repair:\n' : '') + steps,
+      r.rollback_reason ? 'New error after repair: ' + JSON.stringify(r.rollback_reason).slice(0, 300) : '']);
+  }
+  if (fix.length === 1) fix.push(['', 'Nothing to fix manually.', '']);
+  const book = (rows, widths, sheet) => {
+    const wb = XLSX.utils.book_new(); const ws = XLSX.utils.aoa_to_sheet(rows.concat(foot));
+    ws['!cols'] = widths.map(w => ({ wch: w }));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: widths.length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, sheet);
+    return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+  };
+  return { fix: book(fix, [55, 90, 90], 'To fix manually'), log: book(log, [55, 28, 12, 12, 12, 12, 12, 12, 90, 40], 'Repair log') };
+}
+// which tile a finished file counts under
+function kindOf(res) {
+  const n = (res.manual || []).length;
+  if (['not_ifc4', 'cannot_open', 'rolled_back', 'error'].includes(res.status)) return 'stop';
+  if (n) return 'warn';
+  if (res.status === 'repaired') return 'fix';
+  if (res.status === 'check_only') return (res.planned || []).length ? 'warn' : 'ok';
+  return 'ok';
+}
+
+/* run */
+let wakeLock = null;
+async function keepAwake() { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') keepAwake(); });
+window.addEventListener('beforeunload', e => { if (running) { e.preventDefault(); e.returnValue = ''; } });
+
+$('run').onclick = async () => {
+  const sel = groups.filter(g => g.checked);
+  const repair = document.querySelector('input[name=mode]:checked').value === 'repair';
+  if (FSA && !outHandle) {
+    try { outHandle = await window.showDirectoryPicker({ id: 'bca-ifc-out', mode: 'readwrite' }); } catch (e) { return; }
+    updateOut();
+  }
+  running = true; updateOut();
+  ['pickFolder', 'pickFiles'].forEach(id => $(id).disabled = true);
+  try { sessionStorage.setItem('bcaRun', 'running'); } catch (e) {}
+  $('interrupted').style.display = 'none';
+  await keepAwake();
+  $('summary').style.display = 'none'; $('progress').style.display = 'block';
+  $('gauge').classList.add('busy');
+
+  const jobs = [];
+  for (const g of sel) for (const f of g.files) jobs.push({ g, f });
+  const total = jobs.length; let done = 0; const t0 = performance.now();
+  const counts = { wait: total, fix: 0, ok: 0, warn: 0, stop: 0 };
+  const per = new Map(sel.map(g => [g, { files: g.files.length, done: 0, fix: 0, ok: 0, warn: 0, stop: 0 }]));
+  const nowSet = new Set();
+  const drawPerf = () => {
+    $('perfRows').innerHTML = sel.map(g => {
+      const p = per.get(g), d = v => p.done ? v : '–';
+      return `<tr><td>${esc(label(g))}</td><td class="n">${p.files}</td><td class="n">${p.done}</td><td class="n">${d(p.fix)}</td><td class="n">${d(p.ok)}</td><td class="n">${d(p.warn)}</td><td class="n">${d(p.stop)}</td></tr>`;
+    }).join('');
+  };
+  const drawNow = () => {
+    $('now').innerHTML = nowSet.size ? `<span class="st spin">${ICON.run}<span>Now checking</span></span>` + [...nowSet].map(n => `<span class="f">${esc(n)}</span>`).join('') : '';
+  };
+  const stats = (msg) => {
+    const pct = total ? Math.round(done / total * 100) : 0;
+    $('gauge').querySelector('.fill').style.width = pct + '%';
+    $('gauge').setAttribute('aria-valuenow', pct);
+    if (msg) { $('stats').innerHTML = esc(msg); return; }
+    let eta = '';
+    if (done > 0 && done < total) { const s = (performance.now() - t0) / 1000 / done * (total - done); eta = `<span>TIME LEFT <b>~${s < 90 ? Math.ceil(s) + ' s' : Math.ceil(s / 60) + ' min'}</b></span>`; }
+    $('stats').innerHTML = `<span>DONE <b>${done} / ${total}</b></span><span><b>${pct}%</b></span>${eta}`;
+    document.title = `(${done}/${total}) BCA IFC Check & Repair`;
+  };
+  renderTiles(counts); drawPerf(); drawNow();
+  stats('Starting Python in the browser… the first time can take a minute.');
+
+  const stamp = new Date().toLocaleString('en-SG');
+  const outs = new Map(); const zip = !FSA ? new JSZip() : null;
+  for (const g of sel) {
+    let dirName = g.name + '_repaired', dir = null;
+    if (FSA && repair) { dirName = await freeName(outHandle, g.name + '_repaired', ''); dir = await outHandle.getDirectoryHandle(dirName, { create: true }); }
+    outs.set(g, { dirName, dir, results: [] });
+  }
+
+  const ws = []; let failed = null;
+  await Promise.all([...Array(Math.min(WORKERS, total))].map(() => new Promise((ok, ko) => {
+    const w = new Worker('app/worker.js?v=' + APP_VERSION);
+    w.onmessage = ev => { if (ev.data.cmd === 'ready') { ws.push(w); ok(); } else if (ev.data.cmd === 'error') ko(new Error(ev.data.message)); };
+    w.onerror = e => ko(new Error(e.message || 'worker failed'));
+    w.postMessage({ cmd: 'init' });
+  }))).catch(e => { failed = e; });
+  if (failed) { stats('Could not start: ' + failed.message); finish(true); return; }
+  stats();
+
+  let next = 0;
+  const runOne = (w) => new Promise(async (resolve) => {
+    if (next >= total) return resolve();
+    const j = jobs[next++];
+    const shown = (j.g.root ? '' : j.g.name + ' / ') + j.f.rel;
+    nowSet.add(shown); drawNow();
+    let bytes;
+    try { bytes = await (await j.f.get()).arrayBuffer(); } catch (e) { bytes = null; }
+    const handle = async (res, out) => {
+      const o = outs.get(j.g); res.rel = j.f.rel; o.results.push(res);
+      try {
+        if (repair && bytes && res.status !== 'cannot_open') {
+          const name = out ? repairedName(j.f.rel) : j.f.rel;
+          const data = out || new Uint8Array(bytes);
+          if (FSA) await writeFile(o.dir, name, data); else zip.file(o.dirName + '/' + name, data);
+        }
+      } catch (e) { res.manual = (res.manual || []).concat([['', 'The result could not be saved: ' + e.message, 'Check the output folder and run again.']]); }
+      const k = kindOf(res);
+      counts.wait--; counts[k]++;
+      const p = per.get(j.g); p.done++; p[k]++;
+      nowSet.delete(shown); done++;
+      renderTiles(counts); drawPerf(); drawNow(); stats();
+      resolve(runOne(w));
+    };
+    if (!bytes) return handle({ status: 'cannot_open', manual: [['', 'This file could not be opened. It may be damaged or incomplete.', 'Export the model again, then run the tool again.']] }, null);
+    w.onmessage = ev => {
+      const m = ev.data;
+      if (m.cmd === 'done') handle(m.res, m.out ? new Uint8Array(m.out) : null);
+      else if (m.cmd === 'error') handle({ status: 'error', manual: [['', 'The tool could not check this file: ' + m.message, 'Please contact the BCA team.']] }, null);
+    };
+    const copy = bytes.slice(0);
+    w.postMessage({ cmd: 'file', name: j.f.rel, repair, bytes: copy }, [copy]);
+  });
+  await Promise.all(ws.map(w => runOne(w)));
+  ws.forEach(w => w.terminate());
+
+  stats('Writing reports…');
+  const lines = [];
+  for (const g of sel) {
+    const o = outs.get(g);
+    o.results.sort((a, b) => a.rel.localeCompare(b.rel));
+    const rep = makeReports(o.results, stamp);
+    let fixName = `${g.name} - To fix manually.xlsx`, logName = `${g.name} - Repair log.xlsx`;
+    if (FSA) {
+      fixName = await freeName(outHandle, `${g.name} - To fix manually`, '.xlsx'); await writeFile(outHandle, fixName, rep.fix);
+      logName = await freeName(outHandle, `${g.name} - Repair log`, '.xlsx'); await writeFile(outHandle, logName, rep.log);
+    } else { zip.file(fixName, rep.fix); zip.file(logName, rep.log); }
+    lines.push(`<li><b>${esc(label(g))}</b>${repair ? ` → <code>${esc(o.dirName)}</code>` : ''}, <code>${esc(fixName)}</code>, <code>${esc(logName)}</code></li>`);
+  }
+  if (!FSA) {
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = parentName + '_results.zip'; a.click();
+  }
+  const secs = Math.round((performance.now() - t0) / 1000);
+  $('summary').innerHTML = `<h3>Finished – ${total} files in ${secs < 90 ? secs + ' s' : Math.round(secs / 60) + ' min'}</h3>` +
+    `<div>${counts.fix} repaired · ${counts.ok} no issues · ${counts.warn} need a manual fix · ${counts.stop} not checked</div>` +
+    `<ul>${lines.join('')}</ul><div>Saved in ${FSA ? '<code>' + esc(outHandle.name) + '</code>' : 'the downloaded zip file'}. “To fix manually” lists what must be fixed in the model before exporting again. “Repair log” records what the tool changed.</div>`;
+  $('summary').style.display = 'block';
+  finish(false);
+};
+
+function finish(err) {
+  running = false; $('gauge').classList.remove('busy');
+  if (!err) { const f = $('gauge').querySelector('.fill'); f.style.transition = 'none'; f.style.width = '100%'; }
+  if (!err) $('stats').innerHTML = '<span><b>DONE</b></span>';
+  $('now').innerHTML = '';
+  document.title = (err ? '(stopped) ' : '(done) ') + 'BCA IFC Check & Repair';
+  ['pickFolder', 'pickFiles'].forEach(id => $(id).disabled = false);
+  try { sessionStorage.removeItem('bcaRun'); } catch (e) {}
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  updateOut();
+}
 </script>
 </body>
 </html>
