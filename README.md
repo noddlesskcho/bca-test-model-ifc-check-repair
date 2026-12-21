@@ -11,7 +11,7 @@ Use it in Chrome or Edge (other browsers get the results as a zip download).
    - **C** – removes space boundaries with no related element, with their connection geometry.
    - **D** – element linked to a type of a different kind (any IFC class): the type follows the element, e.g. IfcSlab → IfcSlabType (keeps name, Tag, property sets); adds a new type if the original type is shared. Not applied when the element or type line itself is malformed – those are listed for a manual fix.
    - **A** – removes shape data not used by any element, type or shape aspect.
-3. IFC4 check again. If any new error appears, the file is left unchanged.
+3. IFC4 check again. If any new error appears, or either check could not finish, the file is left unchanged.
 4. Untouched lines of the file stay byte-for-byte the same.
 
 ## Safety
@@ -25,6 +25,7 @@ Use it in Chrome or Edge (other browsers get the results as a zip download).
 - Both reports start with a line naming the tool version and run time; the table header is on row 3.
 
 ## Changes
+- 0.3.2 (engine 0.2.1) – a file is never repaired or called clean unless the IFC4 check finished before and after; a repaired file is kept only after every step passed (otherwise nothing is saved and the file is left unchanged); a repair step that fails is undone completely; a split type keeps its property sets; nested parts are checked before an empty element is removed; an empty property outside any property set is reported instead of stopping the check; output names never clash; the Repair log counts only repairs that were applied and saved, and shows the engine version; memory freed after each file.
 - 0.3.1 – safe save (retry, size check, no empty files); recovery when a file stops the tool, with a 15-minute limit per file; "left unchanged" files counted under "Needs manual fix"; report tool line moved above the table.
 
 ## Files

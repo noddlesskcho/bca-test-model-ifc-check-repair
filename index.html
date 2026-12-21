@@ -187,7 +187,8 @@ footer p{margin:0 0 8px;max-width:100ch}
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
 <script>
-const APP_VERSION = '0.3.1-beta';
+const APP_VERSION = '0.3.2-beta';
+let ENGINE_VERSION = '';
 const WORKERS = 2;
 const FILE_TIMEOUT_MIN = 15; // a file that takes longer than this is stopped and marked 'Not checked'
 const $ = id => document.getElementById(id);
@@ -354,19 +355,24 @@ const repairedName = rel => rel.replace(/\.ifc$/i, '') + '_repaired.ifc';
 const RESULT_TEXT = {
   repaired: 'Repaired', no_repair_needed: 'No repair needed', rolled_back: 'Left unchanged (could not repair safely)',
   not_ifc4: 'Not checked (not IFC4)', cannot_open: 'Not checked (could not open)', check_only: 'Checked only', error: 'Not checked (tool error)',
-  stopped: 'Not checked (tool stopped)', save_failed: 'Not saved (could not write the file)'
+  stopped: 'Not checked (tool stopped)', save_failed: 'Not saved (could not write the file)',
+  check_incomplete: 'Not checked (IFC4 check could not finish)'
 };
 function makeReports(results, stamp) {
-  const head = [[`BCA Test Model IFC Check & Repair ${APP_VERSION} · run on ${stamp} · Provided by BCA for CORENET X test models`], []];
+  const head = [[`BCA Test Model IFC Check & Repair ${APP_VERSION} (engine ${ENGINE_VERSION || '?'}) · run on ${stamp} · Provided by BCA for CORENET X test models`], []];
   const fix = [['File name', 'Error', 'What to fix']];
   const log = [['File name', 'Result', 'IFC4 errors before', 'IFC4 errors after', 'Empty elements removed (B)', 'Space boundaries removed (C)', 'Type links fixed (D)', 'Unused shape data removed (A)', 'Repairs made', 'Note']];
   for (const r of results) {
     for (const [el, err, what] of (r.manual || [])) fix.push([r.rel, el ? `${el}: ${err}` : err, what]);
-    const c = r.counts || {};
-    const steps = (r.log && r.log.length ? r.log : (r.planned || [])).map(x => `${x[0]}: ${x[1]} – ${x[2]}`).join('\n');
-    log.push([r.rel, RESULT_TEXT[r.status] || r.status, r.before ?? '', r.after ?? '', c.B || 0, c.C || 0, c.D || 0, c.A || 0,
-      (r.status === 'check_only' && steps ? 'Would repair:\n' : '') + steps,
-      r.rollback_reason ? 'New error after repair: ' + JSON.stringify(r.rollback_reason).slice(0, 300) : '']);
+    // counts only for repairs that were applied AND saved; anything else is shown as planned, not applied
+    const applied = r.status === 'repaired';
+    const c = applied ? (r.counts || {}) : {};
+    const planned = (r.planned || []).map(x => `${x[0]}: ${x[1]} – ${x[2]}`).join('\n');
+    const steps = applied ? (r.log || []).map(x => `${x[0]}: ${x[1]} – ${x[2]}`).join('\n')
+      : planned ? (r.status === 'check_only' ? 'Would repair:\n' : 'Planned, not applied:\n') + planned : '';
+    const note = [r.rollback_reason ? 'Why not applied: ' + JSON.stringify(r.rollback_reason).slice(0, 300) : '',
+      r.saved_as ? 'Saved as ' + r.saved_as + ' (another file already had the usual name)' : ''].filter(Boolean).join('\n');
+    log.push([r.rel, RESULT_TEXT[r.status] || r.status, r.before ?? '', r.after ?? '', c.B || 0, c.C || 0, c.D || 0, c.A || 0, steps, note]);
   }
   if (fix.length === 1) fix.push(['', 'Nothing to fix manually.', '']);
   const book = (rows, widths, sheet) => {
@@ -382,7 +388,7 @@ function makeReports(results, stamp) {
 // which tile a finished file counts under
 function kindOf(res) {
   const n = (res.manual || []).length;
-  if (['not_ifc4', 'cannot_open', 'error', 'stopped', 'save_failed'].includes(res.status)) return 'stop';
+  if (['not_ifc4', 'cannot_open', 'error', 'stopped', 'save_failed', 'check_incomplete'].includes(res.status)) return 'stop';
   if (res.status === 'rolled_back') return 'warn';  // checked, but must be fixed in the model
   if (n) return 'warn';
   if (res.status === 'repaired') return 'fix';
@@ -444,13 +450,13 @@ $('run').onclick = async () => {
   for (const g of sel) {
     let dirName = g.name + '_repaired', dir = null;
     if (FSA && repair) { dirName = await freeName(outHandle, g.name + '_repaired', ''); dir = await outHandle.getDirectoryHandle(dirName, { create: true }); }
-    outs.set(g, { dirName, dir, results: [] });
+    outs.set(g, { dirName, dir, results: [], used: new Set() });
   }
 
   // background workers (each runs Python + IfcOpenShell)
   const startWorker = () => new Promise((ok, ko) => {
     const w = new Worker('app/worker.js?v=' + APP_VERSION);
-    w.onmessage = ev => { if (ev.data.cmd === 'ready') ok(w); else if (ev.data.cmd === 'error') { w.terminate(); ko(new Error(ev.data.message)); } };
+    w.onmessage = ev => { if (ev.data.cmd === 'ready') { ENGINE_VERSION = ev.data.engine || ENGINE_VERSION; ok(w); } else if (ev.data.cmd === 'error') { w.terminate(); ko(new Error(ev.data.message)); } };
     w.onerror = e => { e.preventDefault(); w.terminate(); ko(new Error(e.message || 'worker failed')); };
     w.postMessage({ cmd: 'init' });
   });
@@ -465,7 +471,13 @@ $('run').onclick = async () => {
     const o = outs.get(j.g); res.rel = j.f.rel; o.results.push(res);
     try {
       if (repair && bytes && res.status !== 'cannot_open') {
-        const name = out ? repairedName(j.f.rel) : j.f.rel;
+        let name = out ? repairedName(j.f.rel) : j.f.rel;
+        if (o.used.has(name.toLowerCase())) {   // e.g. Model.ifc repaired and Model_repaired.ifc copied
+          const base = name.replace(/\.ifc$/i, ''); let i = 2;
+          while (o.used.has(`${base} (${i}).ifc`.toLowerCase())) i++;
+          name = `${base} (${i}).ifc`; res.saved_as = name;
+        }
+        o.used.add(name.toLowerCase());
         const data = out || new Uint8Array(bytes);
         if (FSA) await writeFile(o.dir, name, data); else zip.file(o.dirName + '/' + name, data);
       }
